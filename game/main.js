@@ -1,382 +1,507 @@
-// Salt & Thunder: a complete offline pirate game. No libraries, no network.
-const cv = document.getElementById('game');
-const ctx = cv.getContext('2d');
-const W = 960, H = 540;
+// SALT & THUNDER — a complete offline pirate game. No libraries, no network.
+// Steer the sloop Kestrel, fight the Black Tide galleon, plunder 800 gold
+// and reach Treasure Isle before the storm closes in.
+// Deterministic: all randomness comes from a fixed seed (mulberry32).
+(function () {
+  "use strict";
 
-const state = {
-  mode: 'title', // title | sail | board | port | won | lost
-  gold: 512, hull: 133, hullMax: 160, powder: 24, shot: 60,
-  storm: 161, // seconds
-  x: 180, y: 300, angle: 0, speed: 0, sails: 1,
-  crew: 13, sunk: 0, prizes: 0, day: 4, bells: 7,
-  surge: 0, surgeCd: 0, msg: 'Full canvas raised — red sails sighted off Treasure Isle!',
-  chart: false, crewPanel: false, boardT: 0, flash: 0,
-};
-const isle = { x: 860, y: 110, r: 42 };
-const port = { x: 90, y: 430, r: 40 };
-const enemies = [
-  { name: 'RED EEL', x: 640, y: 220, hull: 60, speed: 1.1, angle: 2.6, alive: true, guns: 3, reload: 0 },
-  { name: 'BLACK TIDE', x: 780, y: 380, hull: 120, speed: 0.9, angle: -2.2, alive: true, guns: 6, reload: 0 },
-];
-const balls = [];
-const pickups = [];
-const keys = {};
-let mouse = { x: 480, y: 200, down: false };
-
-addEventListener('keydown', (e) => {
-  keys[e.key.toLowerCase()] = true;
-  if (e.key === ' ') e.preventDefault();
-  if (state.mode === 'title' && (e.key === 'Enter' || e.key === ' ')) startSail();
-  else if ((state.mode === 'won' || state.mode === 'lost') && e.key === 'Enter') reset();
-  else if (state.mode === 'sail') {
-    if (e.key.toLowerCase() === 'm') state.chart = !state.chart;
-    if (e.key === 'Tab') { e.preventDefault(); state.crewPanel = !state.crewPanel; }
-    if (e.key.toLowerCase() === 'q') tideSurge();
-    if (e.key.toLowerCase() === 'b') tryBoard();
-    if (e.key.toLowerCase() === 'e') tryDock();
-    if (e.key === ' ') fire();
-  } else if (state.mode === 'port' && e.key === 'Enter') { state.mode = 'sail'; state.msg = 'Set sail! The Red Eel sails two days south.'; }
-  else if (state.mode === 'board' && e.key === 'Enter') { state.mode = 'sail'; }
-});
-addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
-cv.addEventListener('mousemove', (e) => {
-  const r = cv.getBoundingClientRect();
-  mouse.x = (e.clientX - r.left) * (W / r.width);
-  mouse.y = (e.clientY - r.top) * (H / r.height);
-});
-cv.addEventListener('mousedown', (e) => { mouse.down = true; if (state.mode === 'sail') fire(); });
-addEventListener('mouseup', () => { mouse.down = false; });
-
-function startSail() { state.mode = 'sail'; state.msg = 'Full canvas raised — red sails sighted!'; }
-function reset() {
-  Object.assign(state, { mode: 'title', gold: 512, hull: 133, powder: 24, shot: 60, storm: 161, x: 180, y: 300, angle: 0, speed: 0, sails: 1, crew: 13, sunk: 0, prizes: 0, day: 4, bells: 7, surge: 0, surgeCd: 0, msg: 'Full canvas raised — red sails sighted off Treasure Isle!', chart: false, crewPanel: false, boardT: 0, flash: 0 });
-  enemies[0].hull = 60; enemies[0].alive = true; enemies[0].x = 640; enemies[0].y = 220;
-  enemies[1].hull = 120; enemies[1].alive = true; enemies[1].x = 780; enemies[1].y = 380;
-  balls.length = 0; pickups.length = 0;
-}
-function tideSurge() {
-  if (state.surgeCd > 0 || state.mode !== 'sail') return;
-  state.surge = 1.6; state.surgeCd = 20; state.msg = 'TIDE SURGE! Mara calls the current — full speed ahead!';
-}
-function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
-function fire() {
-  if (state.powder <= 0 || state.shot <= 0) { state.msg = 'No powder! Trade at Saltquay (E) to restock.'; return; }
-  state.powder--; state.shot--;
-  const a = Math.atan2(mouse.y - state.y, mouse.x - state.x);
-  balls.push({ x: state.x, y: state.y, vx: Math.cos(a) * 7, vy: Math.sin(a) * 7, foe: false, life: 70 });
-  state.flash = 6;
-}
-function tryBoard() {
-  const e = enemies.find((en) => en.alive && dist(state, en) < 70);
-  if (!e) { state.msg = 'No ship in grapple range — close to under 70 yards first.'; return; }
-  state.mode = 'board'; state.boardT = 0;
-  state.msg = 'BOARDING! Prize crew over the rail!';
-}
-function tryDock() {
-  if (dist(state, port) < 80) { state.mode = 'port'; state.msg = 'Docked at Saltquay — market open.'; }
-  else state.msg = 'No port in reach — sail to Saltquay, south-west.';
-}
-function trade(good, price) {
-  if (state.gold < price) { state.msg = 'Not enough gold for ' + good + '.'; return; }
-  state.gold -= price;
-  if (good === 'POWDER') { state.powder += 12; state.msg = 'Bought 12 powder.'; }
-  if (good === 'REPAIR') { state.hull = Math.min(state.hullMax, state.hull + 30); state.msg = 'Carpenters knit the hull: +30.'; }
-  if (good === 'RUM') { state.crew = Math.min(14, state.crew + 1); state.msg = 'Rum rallies a hand: crew ' + state.crew + '/14.'; }
-}
-
-function update(dt) {
-  if (state.mode !== 'sail') return;
-  state.storm -= dt;
-  if (state.surgeCd > 0) state.surgeCd -= dt;
-  if (state.flash > 0) state.flash--;
-  if (state.storm <= 0) { state.mode = 'lost'; state.msg = 'The storm closed in — the Kestrel founders.'; return; }
-  if (keys['a']) state.angle -= 0.045;
-  if (keys['d']) state.angle += 0.045;
-  if (keys['w']) state.sails = Math.min(2, state.sails + dt * 0.5);
-  if (keys['s']) state.sails = Math.max(0, state.sails - dt * 0.5);
-  let target = 1.6 * state.sails * (0.7 + 0.3 * Math.sin(state.angle));
-  if (state.surge > 0) { target += 2.2; state.surge -= dt; }
-  state.speed += (target - state.speed) * 0.05;
-  state.x += Math.cos(state.angle) * state.speed;
-  state.y += Math.sin(state.angle) * state.speed * 0.8;
-  state.x = Math.max(20, Math.min(W - 20, state.x));
-  state.y = Math.max(70, Math.min(H - 30, state.y));
-  // Enemies hunt the Kestrel and fire.
-  for (const e of enemies) {
-    if (!e.alive) continue;
-    const a = Math.atan2(state.y - e.y, state.x - e.x);
-    e.angle += Math.sin(a - e.angle) * 0.02;
-    e.x += Math.cos(e.angle) * e.speed;
-    e.y += Math.sin(e.angle) * e.speed * 0.8;
-    e.reload -= dt;
-    if (dist(state, e) < 260 && e.reload <= 0) {
-      e.reload = 3;
-      balls.push({ x: e.x, y: e.y, vx: Math.cos(a) * 5, vy: Math.sin(a) * 5, foe: true, life: 80 });
-    }
-    if (dist(state, e) < 46) { state.hull -= 6 * dt; state.msg = 'Hull grinding! Break off or board [B]!'; }
+  // ---- seeded rng ---------------------------------------------------------
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
   }
-  // Cannon balls.
-  for (let i = balls.length - 1; i >= 0; i--) {
-    const b = balls[i];
-    b.x += b.vx; b.y += b.vy; b.life -= dt;
-    let dead = b.life <= 0 || b.x < 0 || b.x > W || b.y < 0 || b.y > H;
-    if (!b.foe) {
-      for (const e of enemies) {
-        if (e.alive && Math.hypot(b.x - e.x, b.y - e.y) < 26) {
-          e.hull -= 18; dead = true;
-          state.msg = 'HIT! -18 hull on the ' + e.name + '!';
-          if (e.hull <= 0) {
-            e.alive = false; state.sunk++; state.prizes++;
-            const loot = e.name === 'BLACK TIDE' ? 220 : 140;
-            state.gold += loot; state.msg = e.name + ' strikes her colours! +' + loot + ' gold salvaged.';
-            pickups.push({ x: e.x, y: e.y, kind: 'gold', t: 0 });
+  const rng = mulberry32(20261201);
+
+  const cv = document.getElementById("game");
+  const ctx = cv.getContext("2d");
+  const W = 960, H = 600;
+
+  // ---- constants ------------------------------------------------------------
+  const WIND = -Math.PI * 0.25; // wind FROM the north-east, blowing to the south-west
+  const WIND_KN = 14;
+  const ISLE = { x: 820, y: 110, r: 46 };
+  const STORM_TOTAL = 161; // 2:41 on the clock
+  const WIN_GOLD = 800;
+
+  // ---- state ------------------------------------------------------------------
+  const player = {
+    x: 180, y: 420, angle: -0.4, sails: 2, speed: 0,
+    hull: 160, hullMax: 160, crew: 14, crewMax: 14,
+    gold: 512, powder: 24, reload: 0, surge: 0, surgeCd: 0,
+  };
+  const enemy = {
+    x: 700, y: 300, angle: Math.PI * 0.85, speed: 0,
+    hull: 120, hullMax: 120, reload: 3, alive: true, crippled: false,
+  };
+  let balls = [];        // {x,y,vx,vy,from,life}
+  let smokes = [];       // {x,y,r,life}
+  let storm = STORM_TOTAL;
+  let isleTaken = false;
+  let paused = false;
+  let showChart = false;
+  let over = null;       // "WIN" | "LOSE" | null
+  let overMsg = "";
+  let msg = "";
+  let msgT = 0;
+  let shake = 0;
+  let time = 0;
+
+  // fixed wave crests, drawn from the seed
+  const waves = [];
+  for (let i = 0; i < 26; i++) {
+    waves.push({ x: rng() * W, y: 60 + rng() * (H - 80), len: 20 + rng() * 40, ph: rng() * 6.28 });
+  }
+
+  // ---- input ------------------------------------------------------------------
+  const keys = {};
+  const mouse = { x: W / 2, y: 200, down: false };
+  window.addEventListener("keydown", function (e) {
+    keys[e.key.toLowerCase()] = true;
+    if (e.key === " ") { e.preventDefault(); tryFire(); }
+    if (e.key.toLowerCase() === "q") trySurge();
+    if (e.key.toLowerCase() === "b") tryBoard();
+    if (e.key.toLowerCase() === "m") showChart = !showChart;
+    if (e.key.toLowerCase() === "p") paused = !paused;
+  });
+  window.addEventListener("keyup", function (e) { keys[e.key.toLowerCase()] = false; });
+  cv.addEventListener("mousemove", function (e) {
+    const r = cv.getBoundingClientRect();
+    mouse.x = (e.clientX - r.left) * (W / r.width);
+    mouse.y = (e.clientY - r.top) * (H / r.height);
+  });
+  cv.addEventListener("mousedown", function () { tryFire(); });
+
+  function say(t) { msg = t; msgT = 4; }
+
+  // ---- actions ------------------------------------------------------------------
+  function tryFire() {
+    if (over || paused) return;
+    if (player.reload > 0) { say("GUNS LOADING - " + player.reload.toFixed(1) + " S"); return; }
+    if (player.powder <= 0) { say("NO POWDER LEFT!"); return; }
+    player.reload = 8;
+    player.powder -= 1;
+    const a = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+    for (let i = -1; i <= 1; i++) {
+      balls.push({
+        x: player.x + Math.cos(a) * 26, y: player.y + Math.sin(a) * 26,
+        vx: Math.cos(a + i * 0.05) * 260, vy: Math.sin(a + i * 0.05) * 260,
+        from: "player", life: 2.2,
+      });
+    }
+    puff(player.x + Math.cos(a) * 30, player.y + Math.sin(a) * 30);
+    shake = 4;
+  }
+
+  function trySurge() {
+    if (over || paused) return;
+    if (player.surgeCd > 0) { say("TIDE SURGE COOLING - " + Math.ceil(player.surgeCd) + " S"); return; }
+    player.surge = 2.5;
+    player.surgeCd = 20;
+    say("TIDE SURGE! FULL SPEED!");
+  }
+
+  function tryBoard() {
+    if (over || paused) return;
+    if (!enemy.alive || !enemy.crippled) { say("NO CRIPPLED FOE ALONGSIDE"); return; }
+    const d = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+    if (d > 90) { say("TOO FAR TO BOARD - CLOSE ALONGSIDE"); return; }
+    player.gold += 140;
+    enemy.alive = false;
+    say("PRIZE TAKEN! +140 GOLD FROM THE RED EEL'S CONSORT");
+  }
+
+  function puff(x, y) {
+    for (let i = 0; i < 6; i++) {
+      smokes.push({ x: x + (rng() - 0.5) * 30, y: y + (rng() - 0.5) * 18, r: 6 + rng() * 8, life: 0.9 });
+    }
+  }
+
+  // ---- update -------------------------------------------------------------------
+  function windFactor(heading) {
+    // beam reach (wind abeam) is fastest; dead downwind and in-irons are slow
+    const rel = Math.abs(Math.cos(heading - WIND));
+    return 0.45 + 0.55 * rel;
+  }
+
+  function update(dt) {
+    if (paused || over) return;
+    time += dt;
+    storm -= dt;
+    if (msgT > 0) msgT -= dt;
+    if (shake > 0) shake -= dt * 8;
+
+    // helm + sails
+    const turn = 1.1 * (0.5 + player.speed / 120);
+    if (keys["a"]) player.angle -= turn * dt;
+    if (keys["d"]) player.angle += turn * dt;
+    if (keys["w"]) player.sails = Math.min(3, player.sails + dt * 0.5);
+    if (keys["s"]) player.sails = Math.max(0, player.sails - dt * 0.5);
+    if (player.surge > 0) player.surge -= dt;
+    if (player.surgeCd > 0) player.surgeCd -= dt;
+    if (player.reload > 0) player.reload -= dt;
+
+    const target = player.sails * 26 * windFactor(player.angle) * (player.surge > 0 ? 1.9 : 1);
+    player.speed += (target - player.speed) * Math.min(1, dt * 0.8);
+    player.x += Math.cos(player.angle) * player.speed * dt;
+    player.y += Math.sin(player.angle) * player.speed * dt;
+    // stay on the chart
+    player.x = Math.max(24, Math.min(W - 24, player.x));
+    player.y = Math.max(60, Math.min(H - 24, player.y));
+
+    // storm: when the clock runs out the sea turns on you
+    if (storm <= 0) {
+      storm = 0;
+      player.hull -= 3 * dt;
+      if (Math.floor(time * 2) !== Math.floor((time - dt) * 2)) say("STORM SURGE! HULL TAKING WATER!");
+    }
+
+    // enemy AI: close the range, hold a firing bearing, shoot back
+    if (enemy.alive) {
+      const dx = player.x - enemy.x, dy = player.y - enemy.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const want = Math.atan2(dy, dx);
+      let diff = want - enemy.angle;
+      while (diff > Math.PI) diff -= 2 * Math.PI;
+      while (diff < -Math.PI) diff += 2 * Math.PI;
+      enemy.angle += Math.max(-0.9 * dt, Math.min(0.9 * dt, diff));
+      const esp = (enemy.crippled ? 14 : 30) * windFactor(enemy.angle);
+      enemy.speed += (esp - enemy.speed) * Math.min(1, dt);
+      enemy.x += Math.cos(enemy.angle) * enemy.speed * dt;
+      enemy.y += Math.sin(enemy.angle) * enemy.speed * dt;
+      enemy.x = Math.max(24, Math.min(W - 24, enemy.x));
+      enemy.y = Math.max(24, Math.min(H - 24, enemy.y));
+      enemy.reload -= dt;
+      if (enemy.reload <= 0 && dist < 340 && Math.abs(diff) < 0.6) {
+        enemy.reload = 6 + rng() * 2;
+        const a = Math.atan2(dy, dx) + (rng() - 0.5) * 0.16;
+        balls.push({
+          x: enemy.x + Math.cos(a) * 30, y: enemy.y + Math.sin(a) * 30,
+          vx: Math.cos(a) * 240, vy: Math.sin(a) * 240, from: "enemy", life: 2.2,
+        });
+        puff(enemy.x + Math.cos(a) * 34, enemy.y + Math.sin(a) * 34);
+      }
+      if (!enemy.crippled && enemy.hull <= 40) {
+        enemy.crippled = true;
+        say("BLACK TIDE CRIPPLED! CLOSE ALONGSIDE AND PRESS [B] TO BOARD!");
+      }
+    }
+
+    // cannonballs
+    for (let i = balls.length - 1; i >= 0; i--) {
+      const b = balls[i];
+      b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+      let dead = b.life <= 0 || b.x < 0 || b.x > W || b.y < 0 || b.y > H;
+      if (!dead && b.from === "player" && enemy.alive) {
+        if (Math.hypot(b.x - enemy.x, b.y - enemy.y) < 26) {
+          enemy.hull -= 18;
+          player.crew = Math.max(0, player.crew);
+          say("HIT! -18 HULL ON THE BLACK TIDE");
+          shake = 5;
+          dead = true;
+          if (enemy.hull <= 0) {
+            enemy.alive = false;
+            player.gold += 140;
+            say("BLACK TIDE SUNK! +140 GOLD — GORM WILL REMEMBER THIS");
           }
-          break;
         }
       }
-    } else if (Math.hypot(b.x - state.x, b.y - state.y) < 24) {
-      state.hull -= 9; dead = true; state.msg = 'Hit! -9 hull — return fire!';
+      if (!dead && b.from === "enemy") {
+        if (Math.hypot(b.x - player.x, b.y - player.y) < 24) {
+          player.hull -= 12;
+          if (rng() < 0.3) player.crew = Math.max(0, player.crew - 1);
+          say("HIT! -12 HULL — DAMAGE BELOW DECKS");
+          shake = 5;
+          dead = true;
+        }
+      }
+      if (dead) balls.splice(i, 1);
     }
-    if (dead) balls.splice(i, 1);
-  }
-  for (let i = pickups.length - 1; i >= 0; i--) {
-    const p = pickups[i];
-    p.t += dt;
-    if (dist(state, p) < 34) { state.gold += 20; state.msg = 'Salvage +20 gold!'; pickups.splice(i, 1); }
-    else if (p.t > 12) pickups.splice(i, 1);
-  }
-  if (state.hull <= 0) { state.mode = 'lost'; state.msg = 'The Kestrel is holed below the waterline.'; return; }
-  if (dist(state, isle) < isle.r + 14) {
-    if (state.gold >= 800) { state.mode = 'won'; state.msg = 'TREASURE ISLE! 800 gold aboard — Admiral Mara Voss wins the sea!'; }
-    else state.msg = 'Treasure Isle! You need ' + (800 - state.gold) + ' more gold — sink Gorm or take prizes.';
-  }
-}
+    for (let i = smokes.length - 1; i >= 0; i--) {
+      smokes[i].life -= dt;
+      smokes[i].r += dt * 6;
+      if (smokes[i].life <= 0) smokes.splice(i, 1);
+    }
 
-function drawShip(x, y, angle, scale, hullCol, sailCol, name) {
-  ctx.save();
-  ctx.translate(x, y); ctx.rotate(angle); ctx.scale(scale, scale);
-  ctx.fillStyle = hullCol;
-  ctx.beginPath();
-  ctx.moveTo(-42, -6); ctx.lineTo(30, -8); ctx.lineTo(48, 2); ctx.lineTo(38, 10); ctx.lineTo(-38, 10);
-  ctx.closePath(); ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.25)';
-  ctx.fillRect(-40, -6, 78, 2);
-  ctx.fillStyle = sailCol;
-  ctx.beginPath();
-  ctx.moveTo(-14, -8); ctx.quadraticCurveTo(-10, -52, 4, -50); ctx.lineTo(8, -8); ctx.closePath(); ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(10, -8); ctx.quadraticCurveTo(14, -40, 26, -38); ctx.lineTo(28, -8); ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = '#2a1c10'; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(-14, -8); ctx.lineTo(4, -52); ctx.moveTo(10, -8); ctx.lineTo(26, -40); ctx.stroke();
-  ctx.fillStyle = '#d4af69';
-  ctx.fillRect(-4, -58, 2, 52);
-  ctx.restore();
-  if (name) {
-    ctx.fillStyle = 'rgba(8,12,20,0.85)';
-    const w = ctx.measureText(name).width + 12;
-    ctx.fillRect(x - w / 2, y - 78, w, 16);
-    ctx.fillStyle = '#e8c46a';
-    ctx.font = '11px Georgia'; ctx.textAlign = 'center';
-    ctx.fillText(name, x, y - 66);
+    // Treasure Isle cache + win / lose
+    const dIsle = Math.hypot(player.x - ISLE.x, player.y - ISLE.y);
+    if (dIsle < ISLE.r + 10 && !isleTaken) {
+      isleTaken = true;
+      player.gold += 200;
+      say("TREASURE ISLE CACHE FOUND! +200 GOLD");
+    }
+    if (dIsle < ISLE.r + 10 && player.gold >= WIN_GOLD) {
+      over = "WIN";
+      overMsg = "TREASURE ISLE REACHED WITH " + player.gold + " GOLD — THE KESTREL SAILS HOME RICH!";
+    }
+    if (player.hull <= 0) { over = "LOSE"; overMsg = "THE KESTREL WENT DOWN WITH ALL HANDS."; }
+    if (player.crew <= 0) { over = "LOSE"; overMsg = "NO CREW LEFT TO WORK THE SHIP."; }
   }
-}
 
-function draw() {
-  ctx.clearRect(0, 0, W, H);
-  // Sea.
-  const seaGrad = ctx.createLinearGradient(0, 60, 0, H);
-  seaGrad.addColorStop(0, '#1a4a6e'); seaGrad.addColorStop(1, '#0a2238');
-  ctx.fillStyle = seaGrad; ctx.fillRect(0, 60, W, H - 60);
-  // Sky.
-  const sky = ctx.createLinearGradient(0, 0, 0, 60);
-  sky.addColorStop(0, '#3a4878'); sky.addColorStop(1, '#e89648');
-  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, 60);
-  ctx.fillStyle = '#ffe9b0';
-  ctx.beginPath(); ctx.arc(760, 34, 16, 0, 7); ctx.fill();
-  // Waves.
-  ctx.strokeStyle = 'rgba(140,190,215,0.35)'; ctx.lineWidth = 2;
-  for (let r = 0; r < 6; r++) {
+  // ---- drawing ------------------------------------------------------------------
+  function drawShip(x, y, angle, len, hullC, sailC, isPlayer) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    const L = len, s = L / 400;
+    // water shadow
+    ctx.fillStyle = "rgba(10,30,50,0.55)";
+    ctx.beginPath(); ctx.ellipse(0, 4, L * 0.52, 6 * s + 2, 0, 0, 6.29); ctx.fill();
+    // bowsprit + jib
+    ctx.strokeStyle = "#462e1c"; ctx.lineWidth = Math.max(2, 3 * s);
+    ctx.beginPath(); ctx.moveTo(L / 2 - 4, -24 * s); ctx.lineTo(L / 2 + L * 0.16, -L * 0.115); ctx.stroke();
+    ctx.fillStyle = sailC;
+    ctx.strokeStyle = "#161c26"; ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let x = 0; x <= W; x += 20) {
-      const y = 120 + r * 66 + Math.sin(x * 0.02 + r * 2 + Date.now() / 1400) * 6;
-      x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    ctx.moveTo(L / 2 + L * 0.16, -L * 0.115);
+    ctx.quadraticCurveTo(L * 0.3, -L * 0.32, L * 0.16, -L * 0.47);
+    ctx.lineTo(L / 2 - 2, -24 * s);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    // masts + sails
+    const masts = isPlayer ? [[0.16, 0.47], [-0.14, 0.53]] : [[0.16, 0.47], [-0.14, 0.53], [-0.34, 0.4]];
+    for (const [fx, fh] of masts) {
+      const mx = L * fx, top = -L * fh;
+      ctx.strokeStyle = "#462e1c"; ctx.lineWidth = Math.max(2, 3 * s);
+      ctx.beginPath(); ctx.moveTo(mx, -18 * s); ctx.lineTo(mx - L * 0.02, top); ctx.stroke();
+      // bellied sail: two stacked cloths
+      for (const [y0, y1, w0, w1] of [[top + (0 - top) * 0.42, top + (0 - top) * 0.78, 0.24, 0.3], [top + (0 - top) * 0.78, -26 * s, 0.3, 0.34]]) {
+        ctx.fillStyle = sailC; ctx.strokeStyle = "#161c26"; ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(mx - L * w0 / 2, y0);
+        ctx.lineTo(mx + L * w0 / 2, y0);
+        ctx.quadraticCurveTo(mx + L * w1 / 2, (y0 + y1) / 2, mx + L * w1 / 2, y1 - L * 0.01);
+        ctx.quadraticCurveTo(mx, y1 + L * 0.03, mx - L * w1 / 2, y1 - L * 0.01);
+        ctx.quadraticCurveTo(mx - L * w1 / 2, (y0 + y1) / 2, mx - L * w0 / 2, y0);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = "rgba(22,28,38,0.5)";
+        ctx.beginPath(); ctx.moveTo(mx - L * w0 / 2 + 3, (y0 + y1) / 2); ctx.lineTo(mx + L * w0 / 2 - 3, (y0 + y1) / 2); ctx.stroke();
+      }
+      // rigging
+      ctx.strokeStyle = "#221a14"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(mx - L * 0.02, top); ctx.lineTo(L / 2 - 6, -24 * s); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(mx - L * 0.02, top); ctx.lineTo(-L / 2 + 6, -30 * s); ctx.stroke();
     }
+    // hull: curved sheer, light side / shadow side, gold rail
+    ctx.fillStyle = hullC; ctx.strokeStyle = "#161c26"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-L / 2, -26 * s);
+    ctx.quadraticCurveTo(-L * 0.2, -14 * s, 0, -15 * s);
+    ctx.quadraticCurveTo(L * 0.3, -16 * s, L / 2, -25 * s);
+    ctx.lineTo(L * 0.46, -6 * s);
+    ctx.quadraticCurveTo(L * 0.2, 3 * s, 0, 3 * s);
+    ctx.quadraticCurveTo(-L * 0.25, 1 * s, -L * 0.45, -5 * s);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "rgba(255,235,190,0.25)";
+    ctx.beginPath();
+    ctx.moveTo(-L / 2, -26 * s);
+    ctx.quadraticCurveTo(-L * 0.2, -14 * s, 0, -15 * s);
+    ctx.quadraticCurveTo(L * 0.3, -16 * s, L / 2, -25 * s);
+    ctx.lineTo(L / 2, -17 * s);
+    ctx.quadraticCurveTo(L * 0.3, -9 * s, 0, -8 * s);
+    ctx.quadraticCurveTo(-L * 0.2, -7 * s, -L / 2, -18 * s);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#e8c46a"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-L / 2, -26 * s);
+    ctx.quadraticCurveTo(-L * 0.2, -14 * s, 0, -15 * s);
+    ctx.quadraticCurveTo(L * 0.3, -16 * s, L / 2, -25 * s);
     ctx.stroke();
-  }
-  // Treasure Isle and Saltquay.
-  ctx.fillStyle = '#c8ab72';
-  ctx.beginPath(); ctx.arc(isle.x, isle.y, isle.r, 0, 7); ctx.fill();
-  ctx.fillStyle = '#7a5a2e';
-  ctx.font = 'bold 20px Georgia'; ctx.textAlign = 'center';
-  ctx.fillText('X', isle.x, isle.y + 8);
-  ctx.fillStyle = '#e8c46a'; ctx.font = '11px Georgia';
-  ctx.fillText('TREASURE ISLE', isle.x, isle.y - isle.r - 6);
-  ctx.fillStyle = '#8a9a7a';
-  ctx.beginPath(); ctx.arc(port.x, port.y, port.r, 0, 7); ctx.fill();
-  ctx.fillStyle = '#e8c46a'; ctx.fillText('SALTQUAY', port.x, port.y - port.r - 6);
-  // Cannon arc from the Kestrel to the mouse.
-  if (state.mode === 'sail') {
-    ctx.strokeStyle = '#ffd878'; ctx.lineWidth = 2; ctx.setLineDash([4, 6]);
+    // gunports
+    ctx.fillStyle = "#161c26";
+    for (let i = 0; i < 6; i++) ctx.fillRect(-L / 2 + L * 0.16 + i * L * 0.115, -12 * s, Math.max(3, 5 * s), Math.max(3, 5 * s));
+    // sterncastle + flag
+    ctx.fillStyle = "#3a2214"; ctx.strokeStyle = "#161c26"; ctx.lineWidth = 1;
+    ctx.fillRect(-L / 2 + 2, -52 * s, L * 0.15, 26 * s);
+    ctx.strokeRect(-L / 2 + 2, -52 * s, L * 0.15, 26 * s);
+    ctx.fillStyle = "#e8c46a";
+    ctx.fillRect(-L / 2 + L * 0.045, -46 * s, 5 * s, 6 * s);
+    ctx.fillRect(-L / 2 + L * 0.095, -46 * s, 5 * s, 6 * s);
+    ctx.fillStyle = isPlayer ? "#ba3428" : "#101014";
     ctx.beginPath();
-    ctx.moveTo(state.x, state.y);
-    ctx.quadraticCurveTo((state.x + mouse.x) / 2, Math.min(state.y, mouse.y) - 40, mouse.x, mouse.y);
-    ctx.stroke(); ctx.setLineDash([]);
-    ctx.strokeStyle = '#ffd878';
-    ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 10, 0, 7); ctx.stroke();
+    ctx.moveTo(-L * 0.14, -L * 0.53);
+    ctx.lineTo(-L * 0.14 + L * 0.06, -L * 0.53 + 5);
+    ctx.lineTo(-L * 0.14, -L * 0.53 + 9);
+    ctx.closePath(); ctx.fill();
+    // Mara at the helm on the player's ship
+    if (isPlayer) {
+      ctx.fillStyle = "#ba3428"; ctx.strokeStyle = "#161c26";
+      ctx.beginPath();
+      ctx.moveTo(-L * 0.36 - 6 * s, -52 * s); ctx.lineTo(-L * 0.36 + 6 * s, -52 * s);
+      ctx.lineTo(-L * 0.36 + 4 * s, -68 * s); ctx.lineTo(-L * 0.36 - 4 * s, -68 * s);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#e0b68e";
+      ctx.beginPath(); ctx.arc(-L * 0.36, -71 * s, 3.4 * s, 0, 6.29); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#161c26";
+      ctx.beginPath();
+      ctx.moveTo(-L * 0.36 - 6 * s, -72 * s); ctx.lineTo(-L * 0.36 + 6 * s, -72 * s);
+      ctx.lineTo(-L * 0.36 + 3 * s, -76 * s); ctx.lineTo(-L * 0.36 - 3 * s, -76 * s);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
   }
-  for (const e of enemies) if (e.alive) drawShip(e.x, e.y, e.angle, 1, '#5a3232', '#c05a52', e.name + '  ' + Math.max(0, e.hull));
-  for (const p of pickups) {
-    ctx.fillStyle = '#ffd878';
-    ctx.beginPath(); ctx.arc(p.x, p.y, 8 + Math.sin(p.t * 4) * 2, 0, 7); ctx.fill();
-    ctx.fillStyle = '#7a5a2e'; ctx.font = 'bold 10px Georgia'; ctx.fillText('+20', p.x, p.y - 12);
-  }
-  drawShip(state.x, state.y, state.angle, 1.1, '#7a542c', '#eee2c6', 'KESTREL');
-  for (const b of balls) {
-    ctx.fillStyle = b.foe ? '#ff9a5a' : '#ffe9b0';
-    ctx.beginPath(); ctx.arc(b.x, b.y, 4, 0, 7); ctx.fill();
-  }
-  if (state.flash > 0) {
-    ctx.fillStyle = 'rgba(255,200,90,' + state.flash / 12 + ')';
-    ctx.beginPath(); ctx.arc(state.x + Math.cos(state.angle) * 30, state.y + Math.sin(state.angle) * 30, 26, 0, 7); ctx.fill();
-  }
-  drawHud();
-  if (state.mode === 'title') drawTitle();
-  if (state.mode === 'board') drawBoard();
-  if (state.mode === 'port') drawPort();
-  if (state.mode === 'won' || state.mode === 'lost') drawEnd();
-  if (state.chart) drawChart();
-  if (state.crewPanel) drawCrew();
-}
 
-function bar(x, y, w, h, frac, col) {
-  ctx.fillStyle = '#28344a'; ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = col; ctx.fillRect(x, y, w * Math.max(0, Math.min(1, frac)), h);
-}
-function drawHud() {
-  ctx.fillStyle = 'rgba(8,12,20,0.88)'; ctx.fillRect(0, 0, W, 58);
-  ctx.fillStyle = '#e8c46a'; ctx.font = 'bold 15px Georgia'; ctx.textAlign = 'left';
-  ctx.fillText('THE KESTREL', 12, 20);
-  ctx.fillStyle = '#cfd6de'; ctx.font = '12px Georgia';
-  ctx.fillText('ADM. MARA VOSS - SLOOP', 12, 38);
-  ctx.fillStyle = '#e8c46a'; ctx.font = 'bold 15px Georgia';
-  ctx.fillText('GOLD ' + state.gold + ' / 800', 250, 20);
-  ctx.fillStyle = '#cfd6de'; ctx.font = '12px Georgia';
-  ctx.fillText('HULL', 250, 38);
-  bar(290, 28, 110, 10, state.hull / state.hullMax, '#56c86e');
-  ctx.fillText(state.hull + '/' + state.hullMax, 406, 38);
-  const mm = Math.floor(Math.max(0, state.storm) / 60), ss = Math.floor(Math.max(0, state.storm) % 60);
-  ctx.fillStyle = state.storm < 30 ? '#ff6a4a' : '#e8c46a'; ctx.font = 'bold 15px Georgia';
-  ctx.fillText('STORM IN ' + mm + ':' + String(ss).padStart(2, '0'), 520, 20);
-  ctx.fillStyle = '#cfd6de'; ctx.font = '12px Georgia';
-  ctx.fillText('SUNK ' + state.sunk + '   CREW ' + state.crew + '/14   POWDER ' + state.powder, 520, 38);
-  ctx.fillStyle = '#ffe9b0'; ctx.font = '12px Georgia';
-  ctx.fillText(state.msg, 12, 52);
-  ctx.fillStyle = 'rgba(8,12,20,0.88)'; ctx.fillRect(0, H - 26, W, 26);
-  ctx.fillStyle = '#cfd6de'; ctx.font = '12px Georgia';
-  ctx.fillText('A/D helm  W/S sails  Mouse: cannon arc  Click/Space: fire  B: board  Q: tide surge  M: chart  E: trade at port', 12, H - 8);
-  // Objectives.
-  ctx.fillStyle = 'rgba(8,12,20,0.8)'; ctx.fillRect(12, 70, 190, 92);
-  ctx.fillStyle = '#e8c46a'; ctx.font = 'bold 12px Georgia';
-  ctx.fillText("CAPTAIN'S ORDERS", 20, 86);
-  ctx.fillStyle = '#cfd6de'; ctx.font = '12px Georgia';
-  ctx.fillText('O  SINK GORM  0/1', 20, 106);
-  ctx.fillText('O  LOOT 800 GOLD  ' + state.gold + '/800', 20, 124);
-  ctx.fillText('O  REACH THE ISLE', 20, 142);
-}
-function drawTitle() {
-  ctx.fillStyle = 'rgba(6,10,18,0.82)'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#e8c46a'; ctx.font = 'bold 40px Georgia'; ctx.textAlign = 'center';
-  ctx.fillText('SALT & THUNDER', W / 2, 180);
-  ctx.fillStyle = '#ffe9b0'; ctx.font = '18px Georgia';
-  ctx.fillText('Admiral Mara Voss and the Kestrel', W / 2, 214);
-  ctx.fillStyle = '#cfd6de'; ctx.font = '15px Georgia';
-  ctx.fillText('Plunder 800 gold and reach Treasure Isle before the storm closes in.', W / 2, 260);
-  ctx.fillText('Gorm the Tidebreaker hunts you. Board his prizes. Mind the reef.', W / 2, 286);
-  ctx.fillStyle = '#e8c46a'; ctx.font = 'bold 18px Georgia';
-  ctx.fillText('PRESS ENTER TO SET SAIL', W / 2, 350);
-}
-function drawBoard() {
-  ctx.fillStyle = 'rgba(6,10,18,0.8)'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#e8c46a'; ctx.font = 'bold 30px Georgia'; ctx.textAlign = 'center';
-  ctx.fillText('BOARDING ACTION!', W / 2, 200);
-  ctx.fillStyle = '#ffe9b0'; ctx.font = '16px Georgia';
-  ctx.fillText('Cutlasses out — the prize crew fights deck to deck.', W / 2, 240);
-  ctx.fillText('Your crew takes the prize: +140 gold, and Gorm loses a ship.', W / 2, 268);
-  ctx.fillStyle = '#e8c46a'; ctx.font = 'bold 16px Georgia';
-  ctx.fillText('PRESS ENTER TO RETURN TO THE HELM', W / 2, 330);
-  state.boardT++;
-  if (state.boardT === 1) { state.gold += 140; }
-}
-function drawPort() {
-  ctx.fillStyle = 'rgba(6,10,18,0.86)'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#e8c46a'; ctx.font = 'bold 28px Georgia'; ctx.textAlign = 'center';
-  ctx.fillText('PORT: SALTQUAY', W / 2, 150);
-  ctx.fillStyle = '#cfd6de'; ctx.font = '15px Georgia';
-  ctx.fillText('Market open — press 1 powder (40g), 2 repair (60g), 3 rum (25g).', W / 2, 190);
-  ctx.fillText('Gold: ' + state.gold + '   Hull: ' + state.hull + '/' + state.hullMax + '   Powder: ' + state.powder + '   Crew: ' + state.crew + '/14', W / 2, 220);
-  ctx.fillStyle = '#e8c46a'; ctx.font = 'bold 16px Georgia';
-  ctx.fillText('PRESS ENTER TO SET SAIL', W / 2, 300);
-}
-function drawEnd() {
-  ctx.fillStyle = 'rgba(6,10,18,0.85)'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = state.mode === 'won' ? '#e8c46a' : '#ff6a4a';
-  ctx.font = 'bold 34px Georgia'; ctx.textAlign = 'center';
-  ctx.fillText(state.mode === 'won' ? 'TREASURE ISLE — YOU WIN!' : 'THE SEA TAKES THE KESTREL', W / 2, 220);
-  ctx.fillStyle = '#cfd6de'; ctx.font = '16px Georgia';
-  ctx.fillText(state.msg, W / 2, 260);
-  ctx.fillText('Gold ' + state.gold + '   Prizes sunk ' + state.sunk + '   Voyage day ' + state.day, W / 2, 290);
-  ctx.fillStyle = '#e8c46a'; ctx.font = 'bold 16px Georgia';
-  ctx.fillText('PRESS ENTER TO SAIL AGAIN', W / 2, 340);
-}
-function drawChart() {
-  ctx.fillStyle = 'rgba(20,16,8,0.92)'; ctx.fillRect(180, 80, 600, 380);
-  ctx.strokeStyle = '#d4af69'; ctx.lineWidth = 2; ctx.strokeRect(180, 80, 600, 380);
-  ctx.fillStyle = '#e8c46a'; ctx.font = 'bold 18px Georgia'; ctx.textAlign = 'center';
-  ctx.fillText('CHART — TREASURE ISLE', 480, 112);
-  ctx.fillStyle = '#232a1a';
-  ctx.beginPath(); ctx.arc(280, 380, 40, 0, 7); ctx.fill();
-  ctx.beginPath(); ctx.arc(680, 160, 46, 0, 7); ctx.fill();
-  ctx.strokeStyle = '#d4af69'; ctx.setLineDash([5, 5]);
-  ctx.beginPath(); ctx.moveTo(280, 380); ctx.quadraticCurveTo(480, 300, 680, 160); ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.fillStyle = '#e8c46a'; ctx.font = '13px Georgia';
-  ctx.fillText('SALTQUAY', 280, 440);
-  ctx.fillText('TREASURE ISLE  X', 680, 130);
-  ctx.fillText('GORM PATROLS THE MIDDLE WATER', 480, 300);
-  ctx.fillText('Click anywhere to close — M toggles', 480, 430);
-}
-function drawCrew() {
-  ctx.fillStyle = 'rgba(8,12,20,0.92)'; ctx.fillRect(620, 70, 328, 240);
-  ctx.strokeStyle = '#d4af69'; ctx.strokeRect(620, 70, 328, 240);
-  ctx.fillStyle = '#e8c46a'; ctx.font = 'bold 15px Georgia'; ctx.textAlign = 'left';
-  ctx.fillText('CREW — 4 OFFICERS', 636, 94);
-  const crew = [
-    ['BOSUN', 'J. REEF', 'VICTUALS 7 DAYS, EAGER'],
-    ['GUNNER', 'F. VOSS', 'RELOAD 1.9 S'],
-    ['NAVIGATOR', 'T. OAK', 'TRIM 97 PERCENT'],
-    ['CARPENTER', 'E. MARSH', 'PUMPS 2 / MIN'],
-  ];
-  ctx.font = '13px Georgia';
-  crew.forEach((c, i) => {
-    const y = 124 + i * 44;
-    ctx.fillStyle = '#e8c46a'; ctx.fillText(c[0], 636, y);
-    ctx.fillStyle = '#cfd6de'; ctx.fillText(c[1] + ' — ' + c[2], 636, y + 18);
-  });
-}
-addEventListener('keydown', (e) => {
-  if (state.mode === 'port') {
-    if (e.key === '1') trade('POWDER', 40);
-    if (e.key === '2') trade('REPAIR', 60);
-    if (e.key === '3') trade('RUM', 25);
+  function draw() {
+    ctx.save();
+    if (shake > 0) ctx.translate((rng() - 0.5) * shake, (rng() - 0.5) * shake);
+    // sea
+    const g = ctx.createLinearGradient(0, 50, 0, H);
+    g.addColorStop(0, "#20546c"); g.addColorStop(1, "#102e4a");
+    ctx.fillStyle = g; ctx.fillRect(0, 50, W, H - 50);
+    // sky strip
+    const sg = ctx.createLinearGradient(0, 0, 0, 50);
+    sg.addColorStop(0, "#eca468"); sg.addColorStop(1, "#f8cd94");
+    ctx.fillStyle = sg; ctx.fillRect(0, 0, W, 50);
+    // waves
+    ctx.strokeStyle = "rgba(116,180,200,0.5)"; ctx.lineWidth = 2;
+    for (const wv of waves) {
+      ctx.beginPath();
+      ctx.moveTo(wv.x, wv.y + Math.sin(time + wv.ph) * 2);
+      ctx.lineTo(wv.x + wv.len, wv.y + Math.sin(time + wv.ph) * 2);
+      ctx.stroke();
+    }
+    // Treasure Isle
+    ctx.fillStyle = "#608c4e"; ctx.strokeStyle = "#161c26"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(ISLE.x, ISLE.y, ISLE.r, ISLE.r * 0.55, 0, 0, 6.29); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#406038";
+    ctx.beginPath(); ctx.moveTo(ISLE.x - 14, ISLE.y); ctx.lineTo(ISLE.x - 6, ISLE.y - 22); ctx.lineTo(ISLE.x + 2, ISLE.y); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#f6eed6"; ctx.font = "bold 13px Georgia";
+    ctx.textAlign = "center";
+    ctx.fillText("TREASURE ISLE", ISLE.x, ISLE.y - ISLE.r * 0.55 - 8);
+    ctx.strokeStyle = "#ba3428"; ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(ISLE.x - 5, ISLE.y - 5); ctx.lineTo(ISLE.x + 5, ISLE.y + 5);
+    ctx.moveTo(ISLE.x + 5, ISLE.y - 5); ctx.lineTo(ISLE.x - 5, ISLE.y + 5);
+    ctx.stroke();
+
+    // cannon arc preview (dashed) from player toward the mouse
+    if (!over && !paused) {
+      const a = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+      ctx.strokeStyle = "#f8d882"; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
+      ctx.beginPath(); ctx.moveTo(player.x, player.y);
+      ctx.quadraticCurveTo(
+        player.x + Math.cos(a) * 120, player.y + Math.sin(a) * 120 - 30,
+        player.x + Math.cos(a) * 230, player.y + Math.sin(a) * 230
+      );
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = "#f8d882";
+      ctx.fillText("RANGE " + Math.round(Math.hypot(mouse.x - player.x, mouse.y - player.y) * 1.4) + " YD",
+        player.x + Math.cos(a) * 120, player.y + Math.sin(a) * 120 - 36);
+    }
+
+    // ships
+    if (enemy.alive) drawShip(enemy.x, enemy.y, enemy.angle, 150, "#222228", "#b2342c", false);
+    drawShip(player.x, player.y, player.angle, 130, "#603c22", "#f3ead0", true);
+
+    // smoke puffs (crisp circles with dark outline)
+    for (const s of smokes) {
+      ctx.fillStyle = "rgba(232,232,224,0.9)";
+      ctx.strokeStyle = "#787a70"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.29); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "rgba(244,244,238,0.9)";
+      ctx.beginPath(); ctx.arc(s.x - s.r * 0.25, s.y - s.r * 0.25, s.r * 0.5, 0, 6.29); ctx.fill();
+    }
+    // cannonballs
+    ctx.fillStyle = "#161c26";
+    for (const b of balls) { ctx.beginPath(); ctx.arc(b.x, b.y, 4, 0, 6.29); ctx.fill(); }
+
+    ctx.restore();
+
+    // ---- HUD ------------------------------------------------------------------
+    ctx.fillStyle = "#101828"; ctx.fillRect(0, 0, W, 0); // sky strip already drawn; HUD is an overlay bar
+    // top bar
+    ctx.fillStyle = "#101828"; ctx.fillRect(0, H - 44, W, 44);
+    ctx.fillStyle = "#e8c46a"; ctx.fillRect(0, H - 46, W, 2);
+    ctx.fillStyle = "#f6eed6"; ctx.font = "bold 15px Georgia"; ctx.textAlign = "left";
+    ctx.fillText("GOLD " + player.gold + " / 800", 12, H - 26);
+    ctx.fillText("CREW " + player.crew + "/" + player.crewMax, 200, H - 26);
+    ctx.fillText("POWDER " + player.powder, 330, H - 26);
+    const mm = Math.floor(Math.max(0, storm) / 60), ss = Math.floor(Math.max(0, storm) % 60);
+    ctx.fillStyle = storm < 30 ? "#d6543c" : "#f6eed6";
+    ctx.fillText("STORM IN " + mm + ":" + String(ss).padStart(2, "0"), 470, H - 26);
+    ctx.fillStyle = "#f6eed6";
+    ctx.fillText("WIND ENE 14 KN", 620, H - 26);
+    ctx.fillText(player.reload > 0 ? "RELOADING " + player.reload.toFixed(1) + " S" : "GUNS READY - FIRE!", 790, H - 26);
+    // hull bars
+    bar(12, H - 16, 180, 8, player.hull / player.hullMax, "#34a878");
+    bar(200, H - 16, 120, 8, player.crew / player.crewMax, "#e8c46a");
+    if (enemy.alive) {
+      ctx.fillStyle = "#f6eed6"; ctx.font = "bold 13px Georgia";
+      ctx.fillText("BLACK TIDE", 620, H - 16);
+      bar(710, H - 16, 140, 8, Math.max(0, enemy.hull) / enemy.hullMax, "#ba3428");
+    }
+    // message line
+    if (msgT > 0) {
+      ctx.fillStyle = "#f8d882"; ctx.font = "bold 17px Georgia"; ctx.textAlign = "center";
+      ctx.fillText(msg, W / 2, 78);
+    }
+    // wind arrow
+    ctx.save();
+    ctx.translate(920, 30); ctx.rotate(WIND + Math.PI);
+    ctx.fillStyle = "#f6eed6";
+    ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(7, 8); ctx.lineTo(0, 3); ctx.lineTo(-7, 8); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = "#f6eed6"; ctx.font = "13px Georgia"; ctx.textAlign = "left";
+    ctx.fillText("WIND ENE", 936, 35);
+
+    if (showChart) drawChartOverlay();
+    if (paused && !over) {
+      ctx.fillStyle = "rgba(16,24,40,0.7)"; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "#f8d882"; ctx.font = "bold 34px Georgia"; ctx.textAlign = "center";
+      ctx.fillText("BECALMED — PAUSED", W / 2, H / 2);
+    }
+    if (over) {
+      ctx.fillStyle = "rgba(16,24,40,0.78)"; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = over === "WIN" ? "#f8d882" : "#d6543c";
+      ctx.font = "bold 36px Georgia"; ctx.textAlign = "center";
+      ctx.fillText(over === "WIN" ? "PRIZE TAKEN — THE ISLE IS OURS!" : "THE KESTREL IS LOST", W / 2, H / 2 - 10);
+      ctx.fillStyle = "#f6eed6"; ctx.font = "17px Georgia";
+      ctx.fillText(overMsg, W / 2, H / 2 + 26);
+      ctx.fillText("Refresh the page to sail again.", W / 2, H / 2 + 56);
+    }
   }
-  if (state.chart && e.key.toLowerCase() === 'm') state.chart = false;
-});
-let last = 0;
-function loop(t) {
-  const dt = Math.min(0.05, (t - last) / 1000 || 0.016);
-  last = t;
-  update(dt);
-  draw();
-  requestAnimationFrame(loop);
-}
-requestAnimationFrame(loop);
+
+  function bar(x, y, w, h, frac, col) {
+    ctx.fillStyle = "#0a1220"; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = col; ctx.fillRect(x + 1, y + 1, Math.max(0, (w - 2) * Math.max(0, Math.min(1, frac))), h - 2);
+    ctx.strokeStyle = "#e8c46a"; ctx.lineWidth = 1; ctx.strokeRect(x, y, w, h);
+  }
+
+  function drawChartOverlay() {
+    ctx.fillStyle = "rgba(238,222,178,0.96)";
+    ctx.fillRect(120, 80, 720, 440);
+    ctx.strokeStyle = "#161c26"; ctx.lineWidth = 3; ctx.strokeRect(120, 80, 720, 440);
+    ctx.fillStyle = "#161c26"; ctx.font = "bold 22px Georgia"; ctx.textAlign = "left";
+    ctx.fillText("THE CHART OF THE SALT SEAS", 140, 112);
+    ctx.font = "14px Georgia";
+    const seas = ["THE SALT ROADS", "WRECKWATER", "THE PALE REACH", "THE STORMWALL", "GULLWATER", "THE SHIVERING SEA"];
+    seas.forEach(function (s, i) {
+      ctx.fillText((i + 1) + ". " + s, 140, 150 + i * 26);
+    });
+    ctx.fillText("SALTQUAY — home port, bottom left of the chart.", 140, 330);
+    ctx.fillText("TREASURE ISLE — north-east. Reach it with 800 gold.", 140, 358);
+    ctx.fillText("BLACK TIDE — hunts you from the east.", 140, 386);
+    ctx.fillText("18 PORTS, 12 GOODS, 8 SHIPS, 6 SEAS, 24 COMMISSIONS", 140, 430);
+    ctx.fillText("Press [M] to close the chart.", 140, 470);
+    // you-are-here marker
+    ctx.fillStyle = "#ba3428";
+    ctx.beginPath(); ctx.arc(140 + player.x * 0.6, 150 + player.y * 0.45, 5, 0, 6.29); ctx.fill();
+    ctx.fillStyle = "#161c26";
+    ctx.fillText("YOU", 152 + player.x * 0.6, 154 + player.y * 0.45);
+  }
+
+  // ---- loop ---------------------------------------------------------------------
+  let last = 0;
+  function frame(t) {
+    const dt = Math.min(0.05, (t - last) / 1000 || 0.016);
+    last = t;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+  say("FULL CANVAS RAISED — RED SAILS SIGHTED OFF TREASURE ISLE!");
+  requestAnimationFrame(frame);
+})();

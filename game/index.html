@@ -2,20 +2,27 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Salt &amp; Thunder — Admiral Mara Voss and the Kestrel</title>
+<title>SALT &amp; THUNDER — Admiral Mara Voss and the Kestrel</title>
 <style>
-  html,body{margin:0;padding:0;background:#0a101c;height:100%}
-  #wrap{max-width:1000px;margin:0 auto;padding:10px}
-  canvas{display:block;width:100%;background:#12324e;border:2px solid #d4af69}
-  h1{color:#e8c46a;font-family:Georgia,serif;margin:6px 0 2px;font-size:22px}
-  p{color:#cfd6de;font-family:Georgia,serif;margin:2px 0 8px;font-size:14px}
+  body { margin: 0; background: #101828; color: #f6eed6; font-family: Georgia, serif; }
+  #wrap { max-width: 980px; margin: 0 auto; padding: 12px; }
+  h1 { color: #f8d882; letter-spacing: 2px; margin: 4px 0; font-size: 28px; }
+  h1 span { color: #eec66a; }
+  p.sub { color: #c8b684; margin: 2px 0 10px 0; font-style: italic; }
+  canvas { display: block; width: 960px; height: 600px; background: #20486c; border: 3px solid #e8c46a; }
+  .keys { margin-top: 10px; font-size: 14px; line-height: 1.7; color: #e8dcb2; }
+  .keys b { color: #f8d882; }
 </style>
 </head>
 <body>
 <div id="wrap">
-<h1>Salt &amp; Thunder — Admiral Mara Voss and the Kestrel</h1>
-<p>Plunder 800 gold and reach Treasure Isle before the storm closes in. A/D helm, W/S sails, mouse aims the cannon arc, click or Space fires, B boards, Q tide surge, M chart, E trade at port.</p>
-<canvas id="game" width="960" height="540"></canvas>
+  <h1>SALT &amp; THUNDER <span>— THE KESTREL</span></h1>
+  <p class="sub">Admiral Mara Voss hunts the treasure fleet before the storm closes in. Plunder 800 gold and reach Treasure Isle.</p>
+  <canvas id="game" width="960" height="600"></canvas>
+  <div class="keys">
+    <b>A / D</b> helm (turn) &nbsp; <b>W / S</b> raise / lower sails &nbsp; <b>Mouse</b> aim the cannon arc &nbsp; <b>Click / Space</b> fire (reload 8 s) &nbsp; <b>Q</b> tide surge &nbsp; <b>B</b> board a crippled foe &nbsp; <b>M</b> chart &nbsp; <b>P</b> pause<br>
+    Sink the <b>Black Tide</b> (+140 gold), take the isle cache (+200), reach <b>Treasure Isle</b> with 800 gold to win. Lose if hull or crew hits 0 — or the storm takes you.
+  </div>
 </div>
 <script src="main.js"></script>
 </body>
